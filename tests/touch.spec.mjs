@@ -147,3 +147,34 @@ test('right-click menu has Select All on desktop too', async ({ page }) => {
     await page.keyboard.insertText('X');
     await expect.poll(() => editorText(page)).toBe('X');
 });
+
+test('right-click menu turns word wrap off and on, and remembers it', async ({ page }) => {
+    await page.goto('./');
+    await expect(page.locator('.monaco-editor textarea')).toBeVisible();
+    await openDraft(page, 'word '.repeat(300));
+    const rows = page.locator('.monaco-editor .view-line');
+    const menuItems = page.getByRole('menu').getByRole('menuitem');
+    await expect.poll(() => rows.count()).toBeGreaterThan(1);
+
+    await page.locator('.monaco-editor .view-lines').click({ button: 'right' });
+    await expect(menuItems).toContainText(['Select All', 'Turn Off Word Wrap']);
+    await expect(page.getByRole('menuitem', { name: 'Turn On Word Wrap' })).toHaveCount(0);
+    await chooseMenuItem(page, 'Turn Off Word Wrap');
+    await expect(rows).toHaveCount(1);
+    // The editor keeps focus, so typing continues where the caret was.
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.insertText('X');
+    await expect.poll(() => editorText(page)).toBe('word '.repeat(300) + 'X');
+
+    await page.reload();
+    await expect(page.locator('.monaco-editor textarea')).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    await page.locator('.monaco-editor .view-lines').click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Turn Off Word Wrap' })).toHaveCount(0);
+    await chooseMenuItem(page, 'Turn On Word Wrap');
+    await expect.poll(() => rows.count()).toBeGreaterThan(1);
+
+    await page.reload();
+    await expect(page.locator('.monaco-editor textarea')).toBeVisible();
+    await expect.poll(() => rows.count()).toBeGreaterThan(1);
+});

@@ -17,6 +17,7 @@ const init = async () => {
     const localStorageThemeKey = 'theme_settings';
     const localStorageSplitRatioKey = 'com.markdownlivepreview_split_ratio';
     const localStorageHiddenPaneKey = 'com.markdownlivepreview_hidden_pane';
+    const localStorageWordWrapKey = 'com.markdownlivepreview_word_wrap';
     let mermaidRenderTimer = null;
     let mermaidRenderVersion = 0;
     // default template
@@ -106,6 +107,13 @@ This web site is using ${"`"}markedjs/marked${"`"}.
     }
 
     let setupEditor = () => {
+        let wordWrap = true;
+        try {
+            wordWrap = localStorage.getItem(localStorageWordWrapKey) !== 'off';
+        } catch (e) {
+            // Wrap lines if storage is unavailable.
+        }
+
         let editor = monaco.editor.create(document.querySelector('#editor'), {
             fontSize: 14,
             language: 'markdown',
@@ -116,7 +124,7 @@ This web site is using ${"`"}markedjs/marked${"`"}.
                 vertical: 'visible',
                 horizontal: 'visible'
             },
-            wordWrap: 'on',
+            wordWrap: wordWrap ? 'on' : 'off',
             hover: { enabled: false },
             quickSuggestions: false,
             suggestOnTriggerCharacters: false,
@@ -135,6 +143,32 @@ This web site is using ${"`"}markedjs/marked${"`"}.
                 ed.focus();
             }
         });
+
+        // Monaco menus can't show a checkmark, so the menu offers whichever change a click makes,
+        // like the theme button: an action is hidden while its precondition is false.
+        const wordWrapContextKey = editor.createContextKey('wordWrapOn', wordWrap);
+        for (const enable of [true, false]) {
+            editor.addAction({
+                id: enable ? 'word-wrap-on' : 'word-wrap-off',
+                label: enable ? 'Turn On Word Wrap' : 'Turn Off Word Wrap',
+                precondition: enable ? '!wordWrapOn' : 'wordWrapOn',
+                contextMenuGroupId: 'view',
+                run: (ed) => {
+                    ed.updateOptions({ wordWrap: enable ? 'on' : 'off' });
+                    wordWrapContextKey.set(enable);
+                    try {
+                        if (enable) {
+                            localStorage.removeItem(localStorageWordWrapKey);
+                        } else {
+                            localStorage.setItem(localStorageWordWrapKey, 'off');
+                        }
+                    } catch (e) {
+                        // Keep the toggle usable when browser storage is unavailable.
+                    }
+                    ed.focus();
+                }
+            });
+        }
 
         editor.onDidChangeModelContent(() => {
             let value = editor.getValue();
