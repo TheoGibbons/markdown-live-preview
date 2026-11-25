@@ -30,6 +30,55 @@ function readAutosaves() {
     return saved;
 }
 
+function isQuotaError(error) {
+    // Older Firefox versions use a nonstandard name.
+    return error?.name === 'QuotaExceededError' || error?.name === 'NS_ERROR_DOM_QUOTA_REACHED';
+}
+
+// Removes at least `size` characters of the oldest autosaves that were not renamed,
+// never touching the newest `keep` entries. Returns false when nothing could be removed.
+function removeOldest(autosaves, size, keep = 0) {
+    let freed = 0;
+    for (let index = 0; index < autosaves.length - keep && freed < size;) {
+        if (autosaves[index].customName === undefined) {
+            freed += JSON.stringify(autosaves[index]).length;
+            autosaves.splice(index, 1);
+        } else {
+            index++;
+        }
+    }
+    return freed > 0;
+}
+
+function retryWhenFull(write, makeRoom) {
+    for (;;) {
+        try {
+            return write();
+        } catch (error) {
+            if (!isQuotaError(error) || !makeRoom()) throw error;
+        }
+    }
+}
+
+// Runs a storage write, deleting old autosaves while storage is full. Each retry frees
+// `size` characters, which for the draft also leaves room for its next autosave.
+export function writeWithRoom(write, size) {
+    return retryWhenFull(write, () => {
+        const autosaves = readAutosaves();
+        if (!removeOldest(autosaves, size)) return false;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(autosaves));
+        return true;
+    });
+}
+
+// A failed setItem changes nothing, so old autosaves are only deleted once the rest fit.
+function storeAutosaves(autosaves, size, keep) {
+    retryWhenFull(
+        () => localStorage.setItem(STORAGE_KEY, JSON.stringify(autosaves)),
+        () => removeOldest(autosaves, size, keep)
+    );
+}
+
 export function setupAutosave(editor, loadContent) {
     const dropdown = document.querySelector('#autosave-dropdown');
     const summary = dropdown.querySelector('summary');
@@ -161,13 +210,14 @@ export function setupAutosave(editor, loadContent) {
         try {
             const autosaves = readAutosaves();
             const date = new Date();
-            autosaves.push({
+            const autosave = {
                 id: crypto.randomUUID(),
                 name: nameWithExcerpt(formatName(date), content),
                 savedAt: date.toISOString(),
                 content
-            });
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(autosaves));
+            };
+            autosaves.push(autosave);
+            storeAutosaves(autosaves, JSON.stringify(autosave).length, 1);
             lastSavedContent = content;
             status.textContent = '';
             setError(false);
@@ -210,7 +260,7 @@ export function setupAutosave(editor, loadContent) {
             } else {
                 delete autosave.customName;
             }
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(autosaves));
+            storeAutosaves(autosaves, name.length);
             status.textContent = '';
             setError(false);
             renderList(autosaves);

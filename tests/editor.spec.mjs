@@ -322,6 +322,49 @@ test('storage failure preserves history and retries the pending autosave', async
     await expect(page.locator('#autosave-dropdown summary')).toHaveAccessibleName('Autosaves');
 });
 
+test('full storage deletes the oldest autosaves, except renamed ones, to save the draft and new autosaves', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const old = Array.from({ length: 25 }, (_, index) => ({
+        id: `old-${index}`, name: 'Autosave (2026-10-13 3:50:44 PM)', content: `Old draft ${index} `.padEnd(10_000, 'x')
+    }));
+    old[0].customName = 'Renamed keepsake';
+    await page.addInitScript(({ key, old }) => {
+        if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(old));
+        // Simulate a browser that allows 300,000 characters of storage.
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (name, value) {
+            let used = name.length + String(value).length;
+            for (let index = 0; index < this.length; index++) {
+                const existing = this.key(index);
+                if (existing !== name) used += existing.length + this.getItem(existing).length;
+            }
+            if (used > 300_000) throw new DOMException('Storage full', 'QuotaExceededError');
+            return setItem.call(this, name, value);
+        };
+    }, { key: AUTOSAVES_KEY, old });
+    await page.clock.install();
+    await openEditor(page);
+    // Remaining unrenamed autosaves must be the newest ones, in order.
+    const expectOldestDeleted = (saved) => {
+        expect(saved[0]).toMatchObject({ id: 'old-0', customName: 'Renamed keepsake' });
+        const kept = saved.slice(1).filter((item) => item.id.startsWith('old-')).map((item) => item.id);
+        expect(kept.length).toBeLessThan(24);
+        expect(kept).toEqual(old.slice(25 - kept.length).map((item) => item.id));
+    };
+
+    const draft = 'New draft '.padEnd(60_000, 'y');
+    await openDraft(page, draft);
+    expectOldestDeleted(await autosaves(page));
+
+    await page.clock.fastForward(10_000);
+    const saved = await autosaves(page);
+    expectOldestDeleted(saved);
+    expect(saved.at(-1).content).toBe(draft);
+    await expect(page.locator('#autosave-dropdown summary')).toHaveAccessibleName('Autosaves');
+    expect(errors).toEqual([]);
+});
+
 test('clear autosaves the text and empties the editor without confirmation', async ({ page }) => {
     const dialogs = [];
     page.on('dialog', (dialog) => {

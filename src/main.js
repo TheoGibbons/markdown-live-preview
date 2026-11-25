@@ -5,7 +5,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import mermaid from 'mermaid';
 import { setupPwa } from './pwa.js';
-import { setupAutosave } from './autosave.js';
+import { setupAutosave, writeWithRoom } from './autosave.js';
 import { setupTouchSelection } from './touchSelection.js';
 
 const init = async () => {
@@ -552,9 +552,18 @@ This web site is using ${"`"}markedjs/marked${"`"}.
         return lastContent;
     };
 
+    let storeItem = (key, value) => {
+        try {
+            writeWithRoom(() => Storehouse.setItem(localStorageNamespace, key, value, new Date(2099, 1, 1)),
+                String(value).length);
+        } catch (e) {
+            // Storage is unavailable, or full with no old autosaves left to delete. Autosaving
+            // fails then too, so the Autosaves menu shows the error.
+        }
+    };
+
     let saveLastContent = (content) => {
-        let expiredAt = new Date(2099, 1, 1);
-        Storehouse.setItem(localStorageNamespace, localStorageKey, content, expiredAt);
+        storeItem(localStorageKey, content);
     };
 
     let loadScrollBarSettings = () => {
@@ -578,13 +587,11 @@ This web site is using ${"`"}markedjs/marked${"`"}.
     };
 
     let saveScrollBarSettings = (settings) => {
-        let expiredAt = new Date(2099, 1, 1);
-        Storehouse.setItem(localStorageNamespace, localStorageScrollBarKey, settings, expiredAt);
+        storeItem(localStorageScrollBarKey, settings);
     };
 
     let saveThemeSettings = (settings) => {
-        let expiredAt = new Date(2099, 1, 1);
-        Storehouse.setItem(localStorageNamespace, localStorageThemeKey, settings, expiredAt);
+        storeItem(localStorageThemeKey, settings);
         try {
             localStorage.setItem('com.markdownlivepreview_theme', settings ? 'dark' : 'light');
         } catch (e) {
