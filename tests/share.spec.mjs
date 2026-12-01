@@ -18,7 +18,9 @@ test('shared text opens in preview mode and can be edited and shared again', asy
     const url = await createShareUrl(text);
     await page.addInitScript(() => localStorage.setItem('com.markdownlivepreview_hidden_pane', 'preview'));
     await page.goto(`./${new URL(url).search}`);
-    await expect(page.locator('#output h1')).toHaveText('Shared 🌍');
+    // The sample document renders before the shared text replaces it; a list match
+    // retries through that, where a single-element match fails on the sample's two h1s.
+    await expect(page.locator('#output h1')).toHaveText(['Shared 🌍']);
     await expect(page.locator('#edit')).toBeHidden();
     await expect(page.locator('#preview')).toBeVisible();
     await page.locator('#toggle-edit-pane').click();
