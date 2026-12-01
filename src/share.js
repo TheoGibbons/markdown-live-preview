@@ -1,6 +1,28 @@
 export const SHARE_BASE_URL = 'https://theogibbons.github.io/markdown-live-preview/';
 export const MAX_SHARE_URL_LENGTH = 8000;
+export const SHORTENER_URL = 'https://short.sinkmailer.com/gen';
 const MAX_TEXT_BYTES = 1024 * 1024;
+
+export async function shortenUrl(url) {
+    // A form body avoids a CORS preflight; the Accept header asks for JSON back.
+    const response = await fetch(SHORTENER_URL, {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        body: new URLSearchParams({ url })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        if (response.status === 429) {
+            const wait = response.headers.get('Retry-After');
+            throw new Error(`Too many links shortened. Try again${wait ? ` in ${wait} seconds` : ' later'}.`);
+        }
+        throw new Error(data.error || `The shortener returned an error (${response.status}).`);
+    }
+    if (typeof data.short_url !== 'string' || !/^https?:\/\//.test(data.short_url)) {
+        throw new Error('The shortener returned an unexpected response.');
+    }
+    return data.short_url;
+}
 
 export async function createShareUrl(text) {
     const bytes = new TextEncoder().encode(text);
@@ -48,11 +70,57 @@ export function setupShareButton(editor) {
     const dialog = document.querySelector('#share-dialog');
     const link = document.querySelector('#share-link');
     const status = document.querySelector('#share-status');
+    const shortenButton = document.querySelector('#share-shorten');
+    const shortStatus = document.querySelector('#share-short-status');
+    const shortGroup = document.querySelector('#share-short');
+    const shortLink = document.querySelector('#share-short-link');
+    const shortNotice = shortStatus.textContent;
+    // Reopening the dialog for an unchanged document reuses the last short link.
+    let lastShortened = { url: null, shortUrl: null };
+    const showShortLink = (shortUrl) => {
+        shortLink.value = shortUrl;
+        shortGroup.hidden = false;
+        shortenButton.hidden = true;
+    };
     document.querySelector('#share-close').addEventListener('click', () => dialog.close());
+    shortenButton.addEventListener('click', async () => {
+        const url = link.value;
+        shortenButton.disabled = true;
+        shortStatus.textContent = 'Shortening…';
+        try {
+            const shortUrl = await shortenUrl(url);
+            lastShortened = { url, shortUrl };
+            // Ignore the answer if the dialog now shows a different document's link.
+            if (link.value !== url) return;
+            showShortLink(shortUrl);
+            shortLink.focus();
+            shortLink.select();
+            try {
+                await navigator.clipboard.writeText(shortUrl);
+                shortStatus.textContent = 'Short link copied. Anyone with it can read the document.';
+            } catch {
+                shortStatus.textContent = 'Copy the short link below. Anyone with it can read the document.';
+            }
+        } catch (error) {
+            if (link.value !== url) return;
+            shortStatus.textContent = `Unable to shorten the link. ${error instanceof TypeError ? 'Check your connection and try again.' : error.message}`;
+        } finally {
+            shortenButton.disabled = false;
+        }
+    });
     button.addEventListener('click', async () => {
         button.disabled = true;
         try {
             link.value = await createShareUrl(editor.getValue());
+            shortGroup.hidden = true;
+            shortLink.value = '';
+            shortenButton.hidden = false;
+            shortenButton.disabled = false;
+            shortStatus.textContent = shortNotice;
+            if (lastShortened.url === link.value) {
+                showShortLink(lastShortened.shortUrl);
+                shortStatus.textContent = 'Short link for this document.';
+            }
             status.textContent = `${link.value.length.toLocaleString()} / ${MAX_SHARE_URL_LENGTH.toLocaleString()} characters. Anyone with this link can read the document. Some sharing services may have lower limits.`;
             dialog.showModal();
             link.focus();

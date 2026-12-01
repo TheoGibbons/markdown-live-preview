@@ -626,5 +626,6 @@ header .label {
 #share-dialog::backdrop { background: #0008; }
 #share-title { font-size: 1.25em; font-weight: bold; }
 #share-dialog p { margin: 12px 0; }
-#share-link { width: 100%; box-sizing: border-box; margin: 8px 0 16px; }
+#share-link, #share-short-link { width: 100%; box-sizing: border-box; margin: 8px 0 16px; }
+#share-dialog #share-short-status { margin: 8px 0 16px; font-size: 0.9em; opacity: 0.8; }
 #share-dialog form { text-align: right; }

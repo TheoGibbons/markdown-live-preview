@@ -37,3 +37,63 @@ test('invalid shared text leaves the editor usable', async ({ page }) => {
     await expect.poll(() => errors.length).toBe(1);
     await expect(page.locator('#output h1').first()).toHaveText('Markdown syntax guide');
 });
+
+test('the share dialog shortens the link and shows it in a copyable input', async ({ page }) => {
+    const requests = [];
+    await page.route('https://short.sinkmailer.com/gen', async (route) => {
+        requests.push(route.request());
+        await route.fulfill({
+            status: 200,
+            headers: { 'access-control-allow-origin': '*' },
+            contentType: 'application/json',
+            body: JSON.stringify({ short_url: 'https://short.sinkmailer.com/AbC123xy', code: 'AbC123xy' })
+        });
+    });
+    await page.goto('./');
+    await expect(page.locator('.monaco-editor textarea')).toBeVisible();
+    await page.locator('#share-button').click();
+    await expect(page.locator('#share-dialog')).toBeVisible();
+    await expect(page.locator('#share-short')).toBeHidden();
+    const longUrl = await page.locator('#share-link').inputValue();
+
+    await page.locator('#share-shorten').click();
+    await expect(page.locator('#share-short-link')).toHaveValue('https://short.sinkmailer.com/AbC123xy');
+    await expect(page.locator('#share-short-link')).toBeFocused();
+    await expect(page.locator('#share-shorten')).toBeHidden();
+    expect(requests).toHaveLength(1);
+    expect(requests[0].method()).toBe('POST');
+    expect(new URLSearchParams(requests[0].postData()).get('url')).toBe(longUrl);
+
+    // Reopening for the same document reuses the short link instead of making another.
+    await page.locator('#share-close').click();
+    await page.locator('#share-button').click();
+    await expect(page.locator('#share-short-link')).toHaveValue('https://short.sinkmailer.com/AbC123xy');
+    expect(requests).toHaveLength(1);
+});
+
+test('shortener errors are shown and the link can be shortened again', async ({ page }) => {
+    let calls = 0;
+    await page.route('https://short.sinkmailer.com/gen', async (route) => {
+        calls += 1;
+        await route.fulfill(calls === 1 ? {
+            status: 429,
+            headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Retry-After', 'retry-after': '30' },
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'Too many requests.' })
+        } : {
+            status: 200,
+            headers: { 'access-control-allow-origin': '*' },
+            contentType: 'application/json',
+            body: JSON.stringify({ short_url: 'https://short.sinkmailer.com/Retry123' })
+        });
+    });
+    await page.goto('./');
+    await expect(page.locator('.monaco-editor textarea')).toBeVisible();
+    await page.locator('#share-button').click();
+    await page.locator('#share-shorten').click();
+    await expect(page.locator('#share-short-status')).toContainText('Too many links shortened');
+    await expect(page.locator('#share-short')).toBeHidden();
+    await expect(page.locator('#share-shorten')).toBeEnabled();
+    await page.locator('#share-shorten').click();
+    await expect(page.locator('#share-short-link')).toHaveValue('https://short.sinkmailer.com/Retry123');
+});
